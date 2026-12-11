@@ -9,7 +9,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlin.math.atan2
+import kotlin.math.hypot
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -147,7 +155,7 @@ fun EditorScreen() {
                     .fillMaxWidth()
             ) {
                 Checkerboard(Modifier.fillMaxSize())
-                Artboard(state, captureLayer, Modifier.align(Alignment.Center))
+                Artboard(state, captureLayer, Modifier.align(Alignment.Center), onEditText = { dialog = "text" })
                 if (state.layersOpen) {
                     LayersPanel(
                         state,
@@ -169,7 +177,7 @@ fun EditorScreen() {
                 BottomPanel(
                     onTool = { name ->
                         when (name) {
-                            "Tekst" -> state.addText("Salam")
+                            "Tekst" -> dialog = "newtext"
                             "Fon" -> bgOpen = true
                             "Saklamak" -> exportOpen = true
                             else -> soon(name)
@@ -210,6 +218,17 @@ fun EditorScreen() {
                 )
             }
         }
+        "newtext" -> EditTextDialog(
+            initial = "",
+            title = "Tekst girizin",
+            placeholder = "Bir zat yazyn...",
+            confirmLabel = "Gosmak",
+            onConfirm = { t ->
+                state.addText(t)   // tekst goshulyar we saylanyar -> shrift paneli cykyar
+                dialog = null
+            },
+            onDismiss = { dialog = null }
+        )
         "new" -> ConfirmDialog(
             title = "Taze dizayn doretmelimi?",
             text = "Hazirki gatlaklar pozular.",
@@ -277,21 +296,32 @@ fun ConfirmDialog(
 }
 
 @Composable
-fun EditTextDialog(initial: String, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+fun EditTextDialog(
+    initial: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+    title: String = "Teksti uytget",
+    placeholder: String = "",
+    confirmLabel: String = "Bolya"
+) {
     var value by remember { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Teksti uytget", fontWeight = FontWeight.Bold) },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
+                placeholder = { Text(placeholder) },
+                modifier = Modifier.focusRequester(focus),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = ImeAction.Done)
             )
         },
         confirmButton = {
-            TextButton(onClick = { if (value.isNotBlank()) onConfirm(value) }) { Text("Bolya") }
+            TextButton(onClick = { if (value.isNotBlank()) onConfirm(value) }) { Text(confirmLabel) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Otkaz") } },
         containerColor = Color.White
@@ -357,8 +387,12 @@ fun GridOverlay(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Artboard(state: EditorState, captureLayer: GraphicsLayer, modifier: Modifier = Modifier) {
-    val density = LocalDensity.current.density
+fun Artboard(
+    state: EditorState,
+    captureLayer: GraphicsLayer,
+    modifier: Modifier = Modifier,
+    onEditText: () -> Unit = {}
+) {
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -391,38 +425,7 @@ fun Artboard(state: EditorState, captureLayer: GraphicsLayer, modifier: Modifier
         ) {
             state.layers.forEach { layer ->
                 if (layer.visible) {
-                    val selected = layer.id == state.selectedId
-                    StyledText(
-                        layer = layer,
-                        modifier = Modifier
-                            .wrapContentSize(unbounded = true)
-                            .offset(x = layer.offsetX.dp, y = layer.offsetY.dp)
-                            .graphicsLayer {
-                                rotationZ = layer.rotation
-                                alpha = layer.opacity
-                            }
-                            .then(if (selected) Modifier.border(1.dp, Kofe) else Modifier)
-                            .pointerInput(layer.id, layer.locked) {
-                                detectTapGestures(onTap = { state.select(layer.id) })
-                            }
-                            .pointerInput(layer.id, layer.locked) {
-                                detectDragGestures(
-                                    onDragStart = { if (!layer.locked) state.select(layer.id) },
-                                    onDragEnd = { state.endLive() },
-                                    onDragCancel = { state.endLive() }
-                                ) { change, drag ->
-                                    change.consume()
-                                    if (!layer.locked) {
-                                        state.live(layer.id) {
-                                            it.copy(
-                                                offsetX = it.offsetX + drag.x / density,
-                                                offsetY = it.offsetY + drag.y / density
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                    )
+                    LayerView(state, layer, layer.id == state.selectedId, onEditText)
                 }
             }
         }
@@ -701,6 +704,185 @@ fun RowScope.ToolCard(icon: ImageVector, label: String, onClick: () -> Unit) {
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(30.dp))
             Text(label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+
+@Composable
+private fun CornerHandle(icon: ImageVector, desc: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .border(1.5.dp, Color(0xFF444444), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = desc, tint = Color(0xFF222222), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Bir tekst gatlagy + saylananda 4 burcdaky dolandyryjy dugmeler. */
+@Composable
+private fun LayerView(
+    state: EditorState,
+    layer: LogoLayer,
+    selected: Boolean,
+    onEditText: () -> Unit
+) {
+    val density = LocalDensity.current.density
+    val cur by rememberUpdatedState(layer)
+    var boxCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val rotCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val sizeCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val showHandles = selected && !layer.locked
+    val pad = if (showHandles) 36.dp else 0.dp
+
+    fun center(): Offset? = boxCoords?.boundsInWindow()?.center
+
+    Box(
+        modifier = Modifier
+            .wrapContentSize(unbounded = true)
+            .offset(x = layer.offsetX.dp, y = layer.offsetY.dp)
+            .graphicsLayer { rotationZ = layer.rotation }
+            .onGloballyPositioned { boxCoords = it }
+    ) {
+        StyledText(
+            layer = layer,
+            modifier = Modifier
+                .padding(pad)
+                .graphicsLayer { alpha = layer.opacity }
+                .then(if (selected) Modifier.border(1.dp, Kofe) else Modifier)
+                .pointerInput(layer.id, layer.locked) {
+                    detectTapGestures(onTap = { state.select(layer.id) })
+                }
+                .pointerInput(layer.id, layer.locked) {
+                    detectDragGestures(
+                        onDragStart = { if (!layer.locked) state.select(layer.id) },
+                        onDragEnd = { state.endLive() },
+                        onDragCancel = { state.endLive() }
+                    ) { change, drag ->
+                        change.consume()
+                        if (!layer.locked) {
+                            state.live(layer.id) {
+                                it.copy(
+                                    offsetX = it.offsetX + drag.x / density,
+                                    offsetY = it.offsetY + drag.y / density
+                                )
+                            }
+                        }
+                    }
+                }
+        )
+
+        if (showHandles) {
+            // Cep yokary: menyu
+            Box(Modifier.align(Alignment.TopStart)) {
+                CornerHandle(
+                    Icons.Filled.Menu, "Menyu",
+                    Modifier.clickable { menuOpen = true }
+                )
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = Color.White
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Teksti uytget") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                        onClick = { menuOpen = false; onEditText() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Nusga") },
+                        leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                        onClick = { menuOpen = false; state.duplicate(layer.id) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Gulplamak") },
+                        leadingIcon = { Icon(Icons.Filled.Lock, null) },
+                        onClick = { menuOpen = false; state.toggleLock(layer.id) }
+                    )
+                }
+            }
+
+            // Sag yokary: pozmak
+            CornerHandle(
+                Icons.Filled.Close, "Pozmak",
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .clickable { state.delete(layer.id) }
+            )
+
+            // Cep asak: aylamak
+            CornerHandle(
+                Icons.Filled.Autorenew, "Aylamak",
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .onGloballyPositioned { rotCoords[0] = it }
+                    .pointerInput(layer.id) {
+                        var startAng = 0f
+                        var startRot = 0f
+                        fun ang(p: Offset, c: Offset) =
+                            Math.toDegrees(atan2((p.y - c.y).toDouble(), (p.x - c.x).toDouble())).toFloat()
+                        detectDragGestures(
+                            onDragStart = { o ->
+                                val c = center()
+                                val p = rotCoords[0]?.localToWindow(o)
+                                if (c != null && p != null) {
+                                    startAng = ang(p, c)
+                                    startRot = cur.rotation
+                                }
+                            },
+                            onDragEnd = { state.endLive() },
+                            onDragCancel = { state.endLive() }
+                        ) { change, _ ->
+                            change.consume()
+                            val c = center()
+                            val p = rotCoords[0]?.localToWindow(change.position)
+                            if (c != null && p != null) {
+                                var r = startRot + (ang(p, c) - startAng)
+                                while (r > 180f) r -= 360f
+                                while (r < -180f) r += 360f
+                                state.live(layer.id) { it.copy(rotation = r) }
+                            }
+                        }
+                    }
+            )
+
+            // Sag asak: olcegini uytgetmek
+            CornerHandle(
+                Icons.Filled.CloseFullscreen, "Olcegi",
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .onGloballyPositioned { sizeCoords[0] = it }
+                    .pointerInput(layer.id) {
+                        var startDist = 1f
+                        var startSize = 48f
+                        detectDragGestures(
+                            onDragStart = { o ->
+                                val c = center()
+                                val p = sizeCoords[0]?.localToWindow(o)
+                                if (c != null && p != null) {
+                                    startDist = hypot(p.x - c.x, p.y - c.y).coerceAtLeast(1f)
+                                    startSize = cur.size
+                                }
+                            },
+                            onDragEnd = { state.endLive() },
+                            onDragCancel = { state.endLive() }
+                        ) { change, _ ->
+                            change.consume()
+                            val c = center()
+                            val p = sizeCoords[0]?.localToWindow(change.position)
+                            if (c != null && p != null) {
+                                val d = hypot(p.x - c.x, p.y - c.y)
+                                val ns = (startSize * d / startDist).coerceIn(12f, 300f)
+                                state.live(layer.id) { it.copy(size = ns) }
+                            }
+                        }
+                    }
+            )
         }
     }
 }
