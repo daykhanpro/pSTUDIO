@@ -1,0 +1,1 @@
+# Partsez Studio rules
