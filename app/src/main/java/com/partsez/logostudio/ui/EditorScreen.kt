@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -134,6 +135,7 @@ fun EditorScreen() {
 
     BackHandler {
         when {
+            bgOpen -> bgOpen = false
             state.layersOpen -> state.layersOpen = false
             state.selectedId != null -> state.select(null)
             else -> dialog = "exit"
@@ -164,6 +166,9 @@ fun EditorScreen() {
                             .padding(start = 8.dp, end = 8.dp, top = 68.dp)
                     )
                 }
+                if (bgOpen) {
+                    BgPlusButton(state, Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 8.dp))
+                }
                 TopBar(
                     state = state,
                     modifier = Modifier.align(Alignment.TopCenter),
@@ -171,14 +176,16 @@ fun EditorScreen() {
                 )
             }
             val sel = state.selectedLayer
-            if (sel != null && !sel.locked) {
+            if (bgOpen) {
+                BgPanel(state, onClose = { bgOpen = false })
+            } else if (sel != null && !sel.locked) {
                 TextEditorPanel(state, sel, onEditText = { dialog = "text" })
             } else {
                 BottomPanel(
                     onTool = { name ->
                         when (name) {
                             "Tekst" -> dialog = "newtext"
-                            "Fon" -> bgOpen = true
+                            "Fon" -> { state.select(null); bgOpen = true }
                             "Saklamak" -> exportOpen = true
                             else -> soon(name)
                         }
@@ -236,6 +243,10 @@ fun EditorScreen() {
             onConfirm = {
                 state.clearAll()
                 state.bgColor = null
+                state.bgColor2 = null
+                state.bgGradient = false
+                state.bgTexture = -1
+                state.bgStop = 0
                 state.showGrid = false
                 state.layersOpen = false
                 dialog = null
@@ -271,9 +282,6 @@ private fun EditorSheets(
 ) {
     if (exportOpen) {
         ExportSheet(name, onName, format, onFormat, onSave, onShare, onCloseExport)
-    }
-    if (bgOpen) {
-        BgSheet(state, onCloseBg)
     }
 }
 
@@ -420,7 +428,7 @@ fun Artboard(
                     captureLayer.record { this@drawWithContent.drawContent() }
                     drawLayer(captureLayer)
                 }
-                .background(state.bgColor?.let { Color(it) } ?: Color.Transparent),
+                .drawBehind { drawBg(state) },
             contentAlignment = Alignment.Center
         ) {
             state.layers.forEach { layer ->
