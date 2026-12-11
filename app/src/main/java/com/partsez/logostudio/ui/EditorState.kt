@@ -38,6 +38,10 @@ class EditorState {
     var showGrid by mutableStateOf(false)
     // null = seffaf (transparent) fon
     var bgColor by mutableStateOf<Int?>(null)
+    var bgColor2 by mutableStateOf<Int?>(null)
+    var bgGradient by mutableStateOf(false)
+    var bgTexture by mutableStateOf(-1)
+    var bgStop by mutableStateOf(0)
     var layersOpen by mutableStateOf(false)
     var canUndo by mutableStateOf(false)
         private set
